@@ -11,6 +11,7 @@
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
+#include <driver/gpio.h>
 #include <esp_lcd_panel_vendor.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -23,7 +24,6 @@
 #if defined(LCD_TYPE_GC9A01_SERIAL)
 #include "esp_lcd_gc9a01.h"
 static const gc9a01_lcd_init_cmd_t gc9107_lcd_init_cmds[] = {
-    //  {cmd, { data }, data_size, delay_ms}
     {0xfe, (uint8_t[]){0x00}, 0, 0},
     {0xef, (uint8_t[]){0x00}, 0, 0},
     {0xb0, (uint8_t[]){0xc0}, 1, 0},
@@ -133,9 +133,35 @@ private:
         });
     }
 
-    // 物联网初始化，添加对 AI 可见设备
+    // Khởi tạo thiết bị IoT: Điều khiển 4 bóng đèn qua giao thức MCP
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
+
+        static const gpio_num_t light_pins[4] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO_NUM_11};
+        for (int i = 0; i < 4; i++) {
+            gpio_reset_pin(light_pins[i]);
+            gpio_set_direction(light_pins[i], GPIO_MODE_OUTPUT);
+            gpio_set_level(light_pins[i], 0);
+        }
+
+        auto& mcp_server = McpServer::GetInstance();
+        mcp_server.AddTool(
+            "self.light.control",
+            "Bật hoặc tắt 4 bóng đèn. Tham số light từ 1 đến 4 (1: Đèn 1, 2: Đèn 2, 3: Đèn 3, 4: Đèn 4). Tham số state là 1 để bật, 0 để tắt.",
+            PropertyList({
+                Property("light", kPropertyTypeInteger, 1, 4),
+                Property("state", kPropertyTypeInteger, 0, 1)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                int light = properties["light"].value<int>();
+                int state = properties["state"].value<int>();
+                if (light >= 1 && light <= 4) {
+                    gpio_set_level(light_pins[light - 1], state);
+                    return "{\"status\": \"ok\"}";
+                }
+                return "{\"status\": \"error\"}";
+            }
+        );
     }
 
 public:
