@@ -1,3 +1,5 @@
+#define SH1106
+
 #include "wifi_board.h"
 #include "codecs/no_audio_codec.h"
 #include "display/oled_display.h"
@@ -13,6 +15,7 @@
 
 #include <esp_log.h>
 #include <driver/i2c_master.h>
+#include <driver/gpio.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
 
@@ -51,7 +54,6 @@ private:
     }
 
     void InitializeSsd1306Display() {
-        // SSD1306 config
         esp_lcd_panel_io_i2c_config_t io_config = {
             .dev_addr = 0x3C,
             .scl_speed_hz = 400 * 1000,
@@ -69,7 +71,7 @@ private:
 
         ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(display_i2c_bus_, &io_config, &panel_io_));
 
-        ESP_LOGI(TAG, "Install SSD1306 driver");
+        ESP_LOGI(TAG, "Install SH1106 driver");
         esp_lcd_panel_dev_config_t panel_config = {};
         panel_config.reset_gpio_num = GPIO_NUM_NC;
         panel_config.bits_per_pixel = 1;
@@ -84,9 +86,8 @@ private:
 #else
         ESP_ERROR_CHECK(esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_));
 #endif
-        ESP_LOGI(TAG, "SSD1306 driver installed");
+        ESP_LOGI(TAG, "OLED driver installed");
 
-        // Reset the display
         ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_));
         if (esp_lcd_panel_init(panel_) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to initialize display");
@@ -95,7 +96,6 @@ private:
         }
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, false));
 
-        // Set the display to on
         ESP_LOGI(TAG, "Turning display on");
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
@@ -103,25 +103,15 @@ private:
     }
 
     void InitializePowerSaveTimer() {
-        // No board defaults: every timer stays off until the web config sets
-        // one, so existing users see no behavior change. The power-off stage
-        // can enter real deep sleep ("deep_sleep" in the web config), woken by
-        // the BOOT button only.
         power_save_timer_ = new PowerSaveTimer(-1, -1, -1);
         power_save_timer_->OnEnterSleepMode([this]() {
             GetDisplay()->SetPowerSaveMode(true);
         });
         power_save_timer_->OnExitSleepMode([this]() {
-            // The shutdown step switched the panel off explicitly, so bring it
-            // back here: SetPowerSaveMode() only switches the panel when the
-            // web config enables ps_display_off.
             esp_lcd_panel_disp_on_off(panel_, true);
             GetDisplay()->SetPowerSaveMode(false);
         });
         power_save_timer_->OnShutdownRequest([this]() {
-            // Power the panel off explicitly before the deep sleep entry:
-            // SetPowerSaveMode() only switches the panel when the web config
-            // enables ps_display_off, and the sleep must not leave the OLED lit.
             esp_lcd_panel_disp_on_off(panel_, false);
         });
         power_save_timer_->SetDeepSleepOnShutdown(BOOT_BUTTON_GPIO);
@@ -179,9 +169,36 @@ private:
         });
     }
 
-    // 物联网初始化，逐步迁移到 MCP 协议
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
+
+        // Khai báo 4 chân thẳng hàng GPIO 8, 9, 10, 11 điều khiển 4 bóng đèn
+        static const gpio_num_t light_pins[4] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO_NUM_11};
+        for (int i = 0; i < 4; i++) {
+            gpio_reset_pin(light_pins[i]);
+            gpio_set_direction(light_pins[i], GPIO_MODE_OUTPUT);
+            gpio_set_level(light_pins[i], 0);
+        }
+
+        auto& mcp_server = McpServer::GetInstance();
+        mcp_server.AddTool(
+            "self.light.control",
+            "Bật hoặc tắt 4 bóng đèn. Tham số light từ 1 đến 4 (1: Đèn 1, 2: Đèn 2, 3: Đèn 3, 4: Đèn 4). Tham số state là 1 để bật, 0 để tắt.",
+            PropertyList({
+                Property("light", kPropertyTypeInteger, 1, 4),
+                Property("state", kPropertyTypeInteger, 0, 1)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                int light = properties["light"].value<int>();
+                int state = properties["state"].value<int>();
+                if (light >= 1 && light <= 4) {
+                    // Nếu relay của bạn kích mức thấp (Low Trigger), đổi state thành (1 - state)
+                    gpio_set_level(light_pins[light - 1], state);
+                    return "{\"status\": \"ok\"}";
+                }
+                return "{\"status\": \"error\"}";
+            }
+        );
     }
 
 public:
