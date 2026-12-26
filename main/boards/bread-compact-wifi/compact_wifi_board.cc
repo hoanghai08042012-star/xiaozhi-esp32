@@ -54,7 +54,7 @@ private:
     void InitializeSsd1306Display() {
         esp_lcd_panel_io_i2c_config_t io_config = {
             .dev_addr = 0x3C,
-            .scl_speed_hz = 400 * 1000,
+            .scl_speed_hz = 100 * 1000, // Hạ tốc độ xuống 100kHz chống nhiễu sọc trắng
             .control_phase_bytes = 1,
             .dc_bit_offset = 6,
             .lcd_cmd_bits = 8,
@@ -74,14 +74,13 @@ private:
         panel_config.reset_gpio_num = GPIO_NUM_NC;
         panel_config.bits_per_pixel = 1;
 
+#ifdef SH1106
+        ESP_ERROR_CHECK(esp_lcd_new_panel_sh1106(panel_io_, &panel_config, &panel_));
+#else
         esp_lcd_panel_ssd1306_config_t ssd1306_config = {
             .height = static_cast<uint8_t>(DISPLAY_HEIGHT),
         };
         panel_config.vendor_config = &ssd1306_config;
-
-#ifdef SH1106
-        ESP_ERROR_CHECK(esp_lcd_new_panel_sh1106(panel_io_, &panel_config, &panel_));
-#else
         ESP_ERROR_CHECK(esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_));
 #endif
         ESP_LOGI(TAG, "OLED driver installed");
@@ -170,7 +169,7 @@ private:
     void InitializeTools() {
         static LampController lamp(LAMP_GPIO);
 
-        // Khai báo 4 chân thẳng hàng GPIO 8, 9, 10, 11 điều khiển 4 bóng đèn
+        // 4 chân thẳng hàng GPIO 8, 9, 10, 11 điều khiển 4 bóng đèn
         static const gpio_num_t light_pins[4] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_10, GPIO_NUM_11};
         for (int i = 0; i < 4; i++) {
             gpio_reset_pin(light_pins[i]);
@@ -190,7 +189,6 @@ private:
                 int light = properties["light"].value<int>();
                 int state = properties["state"].value<int>();
                 if (light >= 1 && light <= 4) {
-                    // Nếu relay của bạn kích mức thấp (Low Trigger), đổi state thành (1 - state)
                     gpio_set_level(light_pins[light - 1], state);
                     return "{\"status\": \"ok\"}";
                 }
