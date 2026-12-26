@@ -1,30 +1,6 @@
-name: Build Bread Compact WiFi
-
-on:
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Build ESP32-S3 Firmware
-        uses: espressif/esp-idf-ci-action@v1
-        with:
-          esp_idf_version: v5.4
-          target: esp32s3
           command: |
             idf.py set-target esp32s3
             echo "CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI=y" >> sdkconfig.defaults
+            echo "CONFIG_OLED_SH1106_128X64=y" >> sdkconfig.defaults
             idf.py build
             esptool.py --chip esp32s3 merge_bin -o build/merged-binary.bin @build/flash_args
-
-      - name: Upload Firmware
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-firmware-bread-compact-wifi
-          path: build/merged-binary.bin
