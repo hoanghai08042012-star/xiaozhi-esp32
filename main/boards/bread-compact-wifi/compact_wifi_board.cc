@@ -166,10 +166,13 @@ private:
         });
     }
 
-    // Đăng ký 4 Relay vào giao thức MCP (Đã đảo chiều cho Relay kích mức CAO: Bật = 1, Tắt = 0)
+    // Đăng ký 8 Relay vào giao thức MCP (Cho Relay kích mức CAO: Bật = 1, Tắt = 0)
     void InitializeTools() {
-        static gpio_num_t relays[4] = {RELAY_1_GPIO, RELAY_2_GPIO, RELAY_3_GPIO, RELAY_4_GPIO};
-        for (int i = 0; i < 4; i++) {
+        static gpio_num_t relays[8] = {
+            RELAY_1_GPIO, RELAY_2_GPIO, RELAY_3_GPIO, RELAY_4_GPIO,
+            RELAY_5_GPIO, RELAY_6_GPIO, RELAY_7_GPIO, RELAY_8_GPIO
+        };
+        for (int i = 0; i < 8; i++) {
             gpio_reset_pin(relays[i]);
             gpio_set_direction(relays[i], GPIO_MODE_OUTPUT);
             gpio_set_level(relays[i], 0); // Mức 0 = TẮT mặc định lúc mới cấp nguồn
@@ -177,11 +180,11 @@ private:
 
         auto& mcp_server = McpServer::GetInstance();
 
-        // Công cụ 1: Bật/Tắt từng thiết bị (từ 1 đến 4)
+        // Công cụ 1: Bật/Tắt từng thiết bị (từ 1 đến 8)
         mcp_server.AddTool("self.smart_home.control_relay",
-            "Bật hoặc tắt một thiết bị điện (Relay từ 1 đến 4)",
+            "Bật hoặc tắt một thiết bị điện (Relay từ 1 đến 8)",
             PropertyList({
-                Property("channel", kPropertyTypeInteger, 1, 4),
+                Property("channel", kPropertyTypeInteger, 1, 8),
                 Property("state", kPropertyTypeBoolean)
             }),
             [](const PropertyList& properties) -> ReturnValue {
@@ -192,15 +195,15 @@ private:
                 return true;
             });
 
-        // Công cụ 2: Bật/Tắt toàn bộ 4 thiết bị cùng lúc
+        // Công cụ 2: Bật/Tắt toàn bộ 8 thiết bị cùng lúc
         mcp_server.AddTool("self.smart_home.control_all",
-            "Bật hoặc tắt toàn bộ 4 thiết bị điện cùng lúc",
+            "Bật hoặc tắt toàn bộ 8 thiết bị điện cùng lúc",
             PropertyList({
                 Property("state", kPropertyTypeBoolean)
             }),
             [](const PropertyList& properties) -> ReturnValue {
                 bool state = properties["state"].value<bool>();
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 8; i++) {
                     gpio_set_level(relays[i], state ? 1 : 0);
                 }
                 return true;
