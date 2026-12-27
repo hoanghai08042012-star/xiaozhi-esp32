@@ -166,13 +166,13 @@ private:
         });
     }
 
-    // Đăng ký 4 Relay vào giao thức MCP để điều khiển bằng giọng nói
+    // Đăng ký 4 Relay vào giao thức MCP (Đã đảo chiều cho Relay kích mức CAO: Bật = 1, Tắt = 0)
     void InitializeTools() {
         static gpio_num_t relays[4] = {RELAY_1_GPIO, RELAY_2_GPIO, RELAY_3_GPIO, RELAY_4_GPIO};
         for (int i = 0; i < 4; i++) {
             gpio_reset_pin(relays[i]);
             gpio_set_direction(relays[i], GPIO_MODE_OUTPUT);
-            gpio_set_level(relays[i], 1); // Mức 1 = TẮT mặc định (cho Relay kích mức thấp)
+            gpio_set_level(relays[i], 0); // Mức 0 = TẮT mặc định lúc mới cấp nguồn
         }
 
         auto& mcp_server = McpServer::GetInstance();
@@ -187,8 +187,8 @@ private:
             [](const PropertyList& properties) -> ReturnValue {
                 int channel = properties["channel"].value<int>();
                 bool state = properties["state"].value<bool>();
-                // state = true -> xuất mức 0 (BẬT), false -> xuất mức 1 (TẮT)
-                gpio_set_level(relays[channel - 1], state ? 0 : 1);
+                // state = true -> xuất mức 1 (BẬT), false -> xuất mức 0 (TẮT)
+                gpio_set_level(relays[channel - 1], state ? 1 : 0);
                 return true;
             });
 
@@ -201,7 +201,7 @@ private:
             [](const PropertyList& properties) -> ReturnValue {
                 bool state = properties["state"].value<bool>();
                 for (int i = 0; i < 4; i++) {
-                    gpio_set_level(relays[i], state ? 0 : 1);
+                    gpio_set_level(relays[i], state ? 1 : 0);
                 }
                 return true;
             });
