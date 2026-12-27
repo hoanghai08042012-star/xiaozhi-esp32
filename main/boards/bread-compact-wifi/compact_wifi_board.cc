@@ -7,11 +7,11 @@
 #include "power_save_timer.h"
 #include "config.h"
 #include "mcp_server.h"
-#include "lamp_controller.h"
 #include "led/single_led.h"
 #include "assets/lang_config.h"
 
 #include <esp_log.h>
+#include <driver/gpio.h>
 #include <driver/i2c_master.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
@@ -51,10 +51,9 @@ private:
     }
 
     void InitializeSsd1306Display() {
-        // SSD1306 config
         esp_lcd_panel_io_i2c_config_t io_config = {
             .dev_addr = 0x3C,
-            .scl_speed_hz = 400 * 1000,
+            .scl_speed_hz = 100 * 1000, // 100kHz để màn hình SH1106 1.3 inch hiển thị ổn định
             .control_phase_bytes = 1,
             .dc_bit_offset = 6,
             .lcd_cmd_bits = 8,
@@ -69,7 +68,7 @@ private:
 
         ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(display_i2c_bus_, &io_config, &panel_io_));
 
-        ESP_LOGI(TAG, "Install SSD1306 driver");
+        ESP_LOGI(TAG, "Install OLED driver");
         esp_lcd_panel_dev_config_t panel_config = {};
         panel_config.reset_gpio_num = GPIO_NUM_NC;
         panel_config.bits_per_pixel = 1;
@@ -84,9 +83,8 @@ private:
 #else
         ESP_ERROR_CHECK(esp_lcd_new_panel_ssd1306(panel_io_, &panel_config, &panel_));
 #endif
-        ESP_LOGI(TAG, "SSD1306 driver installed");
+        ESP_LOGI(TAG, "OLED driver installed");
 
-        // Reset the display
         ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_));
         if (esp_lcd_panel_init(panel_) != ESP_OK) {
             ESP_LOGE(TAG, "Failed to initialize display");
@@ -95,7 +93,6 @@ private:
         }
         ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel_, false));
 
-        // Set the display to on
         ESP_LOGI(TAG, "Turning display on");
         ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel_, true));
 
@@ -103,25 +100,15 @@ private:
     }
 
     void InitializePowerSaveTimer() {
-        // No board defaults: every timer stays off until the web config sets
-        // one, so existing users see no behavior change. The power-off stage
-        // can enter real deep sleep ("deep_sleep" in the web config), woken by
-        // the BOOT button only.
         power_save_timer_ = new PowerSaveTimer(-1, -1, -1);
         power_save_timer_->OnEnterSleepMode([this]() {
             GetDisplay()->SetPowerSaveMode(true);
         });
         power_save_timer_->OnExitSleepMode([this]() {
-            // The shutdown step switched the panel off explicitly, so bring it
-            // back here: SetPowerSaveMode() only switches the panel when the
-            // web config enables ps_display_off.
             esp_lcd_panel_disp_on_off(panel_, true);
             GetDisplay()->SetPowerSaveMode(false);
         });
         power_save_timer_->OnShutdownRequest([this]() {
-            // Power the panel off explicitly before the deep sleep entry:
-            // SetPowerSaveMode() only switches the panel when the web config
-            // enables ps_display_off, and the sleep must not leave the OLED lit.
             esp_lcd_panel_disp_on_off(panel_, false);
         });
         power_save_timer_->SetDeepSleepOnShutdown(BOOT_BUTTON_GPIO);
@@ -179,9 +166,45 @@ private:
         });
     }
 
-    // 物联网初始化，逐步迁移到 MCP 协议
+    // Đăng ký 4 Relay vào giao thức MCP để điều khiển bằng giọng nói
     void InitializeTools() {
-        static LampController lamp(LAMP_GPIO);
+        static gpio_num_t relays[4] = {RELAY_1_GPIO, RELAY_2_GPIO, RELAY_3_GPIO, RELAY_4_GPIO};
+        for (int i = 0; i < 4; i++) {
+            gpio_reset_pin(relays[i]);
+            gpio_set_direction(relays[i], GPIO_MODE_OUTPUT);
+            gpio_set_level(relays[i], 1); // Mức 1 = TẮT mặc định (cho Relay kích mức thấp)
+        }
+
+        auto& mcp_server = McpServer::GetInstance();
+
+        // Công cụ 1: Bật/Tắt từng thiết bị (từ 1 đến 4)
+        mcp_server.AddTool("self.smart_home.control_relay",
+            "Bật hoặc tắt một thiết bị điện (Relay từ 1 đến 4)",
+            PropertyList({
+                Property("channel", kPropertyTypeInteger, 1, 4),
+                Property("state", kPropertyTypeBoolean)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                int channel = properties["channel"].value<int>();
+                bool state = properties["state"].value<bool>();
+                // state = true -> xuất mức 0 (BẬT), false -> xuất mức 1 (TẮT)
+                gpio_set_level(relays[channel - 1], state ? 0 : 1);
+                return true;
+            });
+
+        // Công cụ 2: Bật/Tắt toàn bộ 4 thiết bị cùng lúc
+        mcp_server.AddTool("self.smart_home.control_all",
+            "Bật hoặc tắt toàn bộ 4 thiết bị điện cùng lúc",
+            PropertyList({
+                Property("state", kPropertyTypeBoolean)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                bool state = properties["state"].value<bool>();
+                for (int i = 0; i < 4; i++) {
+                    gpio_set_level(relays[i], state ? 0 : 1);
+                }
+                return true;
+            });
     }
 
 public:
