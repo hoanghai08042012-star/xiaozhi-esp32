@@ -51,10 +51,14 @@
 #define DISPLAY_MIRROR_X true
 #define DISPLAY_MIRROR_Y true
 
-// 4 Relay điều khiển thiết bị Smart Home
+// 8 Relay điều khiển thiết bị Smart Home (4 kênh chính + 4 kênh mở rộng)
 #define RELAY_1_GPIO GPIO_NUM_8
 #define RELAY_2_GPIO GPIO_NUM_9
 #define RELAY_3_GPIO GPIO_NUM_10
 #define RELAY_4_GPIO GPIO_NUM_11
+#define RELAY_5_GPIO GPIO_NUM_12
+#define RELAY_6_GPIO GPIO_NUM_13
+#define RELAY_7_GPIO GPIO_NUM_14
+#define RELAY_8_GPIO GPIO_NUM_17
 
 #endif // _BOARD_CONFIG_H_
