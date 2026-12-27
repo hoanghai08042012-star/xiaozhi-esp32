@@ -4,12 +4,12 @@
 #include "system_reset.h"
 #include "application.h"
 #include "button.h"
-#include "power_save_timer.h"
 #include "config.h"
 #include "mcp_server.h"
 #include "led/single_led.h"
 #include "assets/lang_config.h"
 
+#include <wifi_station.h>
 #include <esp_log.h>
 #include <driver/gpio.h>
 #include <driver/i2c_master.h>
@@ -29,7 +29,6 @@ private:
     esp_lcd_panel_handle_t panel_ = nullptr;
     Display* display_ = nullptr;
     Button boot_button_;
-    PowerSaveTimer* power_save_timer_ = nullptr;
     Button touch_button_;
     Button volume_up_button_;
     Button volume_down_button_;
@@ -51,26 +50,27 @@ private:
     }
 
     void InitializeSsd1306Display() {
+        // Giữ tốc độ 100kHz để màn hình SH1106 1.3 inch hiển thị ổn định
         esp_lcd_panel_io_i2c_config_t io_config = {
             .dev_addr = 0x3C,
-            .scl_speed_hz = 100 * 1000, // 100kHz để màn hình SH1106 1.3 inch hiển thị ổn định
+            .on_color_trans_done = nullptr,
+            .user_ctx = nullptr,
             .control_phase_bytes = 1,
             .dc_bit_offset = 6,
             .lcd_cmd_bits = 8,
             .lcd_param_bits = 8,
-            .on_color_trans_done = nullptr,
-            .user_ctx = nullptr,
             .flags = {
                 .dc_low_on_data = 0,
                 .disable_control_phase = 0,
             },
+            .scl_speed_hz = 100 * 1000,
         };
 
-        ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(display_i2c_bus_, &io_config, &panel_io_));
+        ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c_v2(display_i2c_bus_, &io_config, &panel_io_));
 
         ESP_LOGI(TAG, "Install OLED driver");
         esp_lcd_panel_dev_config_t panel_config = {};
-        panel_config.reset_gpio_num = GPIO_NUM_NC;
+        panel_config.reset_gpio_num = -1;
         panel_config.bits_per_pixel = 1;
 
         esp_lcd_panel_ssd1306_config_t ssd1306_config = {
@@ -99,28 +99,15 @@ private:
         display_ = new OledDisplay(panel_io_, panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y);
     }
 
-    void InitializePowerSaveTimer() {
-        power_save_timer_ = new PowerSaveTimer(-1, -1, -1);
-        power_save_timer_->OnEnterSleepMode([this]() {
-            GetDisplay()->SetPowerSaveMode(true);
-        });
-        power_save_timer_->OnExitSleepMode([this]() {
-            esp_lcd_panel_disp_on_off(panel_, true);
-            GetDisplay()->SetPowerSaveMode(false);
-        });
-        power_save_timer_->OnShutdownRequest([this]() {
-            esp_lcd_panel_disp_on_off(panel_, false);
-        });
-        power_save_timer_->SetDeepSleepOnShutdown(BOOT_BUTTON_GPIO);
-        power_save_timer_->SetEnabled(true);
-    }
-
     void InitializeButtons() {
+        boot_button_.OnMultipleClick([this]() {
+            ResetWifiConfiguration();
+        }, 5);
+        
         boot_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
-            if (app.GetDeviceState() == kDeviceStateStarting) {
-                EnterWifiConfigMode();
-                return;
+            if (app.GetDeviceState() == kDeviceStateStarting && !WifiStation::GetInstance().IsConnected()) {
+                ResetWifiConfiguration();
             }
             app.ToggleChatState();
         });
@@ -132,7 +119,6 @@ private:
         });
 
         volume_up_button_.OnClick([this]() {
-            power_save_timer_->WakeUp();
             auto codec = GetAudioCodec();
             auto volume = codec->output_volume() + 10;
             if (volume > 100) {
@@ -143,13 +129,11 @@ private:
         });
 
         volume_up_button_.OnLongPress([this]() {
-            power_save_timer_->WakeUp();
             GetAudioCodec()->SetOutputVolume(100);
             GetDisplay()->ShowNotification(Lang::Strings::MAX_VOLUME);
         });
 
         volume_down_button_.OnClick([this]() {
-            power_save_timer_->WakeUp();
             auto codec = GetAudioCodec();
             auto volume = codec->output_volume() - 10;
             if (volume < 0) {
@@ -160,7 +144,6 @@ private:
         });
 
         volume_down_button_.OnLongPress([this]() {
-            power_save_timer_->WakeUp();
             GetAudioCodec()->SetOutputVolume(0);
             GetDisplay()->ShowNotification(Lang::Strings::MUTED);
         });
@@ -190,7 +173,6 @@ private:
             [](const PropertyList& properties) -> ReturnValue {
                 int channel = properties["channel"].value<int>();
                 bool state = properties["state"].value<bool>();
-                // state = true -> xuất mức 1 (BẬT), false -> xuất mức 0 (TẮT)
                 gpio_set_level(relays[channel - 1], state ? 1 : 0);
                 return true;
             });
@@ -218,7 +200,6 @@ public:
         volume_down_button_(VOLUME_DOWN_BUTTON_GPIO) {
         InitializeDisplayI2c();
         InitializeSsd1306Display();
-        InitializePowerSaveTimer();
         InitializeButtons();
         InitializeTools();
     }
@@ -226,15 +207,6 @@ public:
     virtual Led* GetLed() override {
         static SingleLed led(BUILTIN_LED_GPIO);
         return &led;
-    }
-
-    virtual bool SupportsDeepSleepPowerOff() override { return true; }
-
-    virtual void SetPowerSaveLevel(PowerSaveLevel level) override {
-        if (level != PowerSaveLevel::LOW_POWER) {
-            power_save_timer_->WakeUp();
-        }
-        WifiBoard::SetPowerSaveLevel(level);
     }
 
     virtual AudioCodec* GetAudioCodec() override {
