@@ -10,16 +10,26 @@
 #include "assets/lang_config.h"
 
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <driver/gpio.h>
 #include <driver/i2c_master.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_vendor.h>
+#include <time.h>
+#include <sys/time.h>
+#include <string>
 
 #ifdef SH1106
 #include <esp_lcd_panel_sh1106.h>
 #endif
 
 #define TAG "CompactWifiBoard"
+
+struct RelayTimerCtx {
+    int channel;
+    bool target_state;
+    esp_timer_handle_t timer;
+};
 
 class CompactWifiBoard : public WifiBoard {
 private:
@@ -31,6 +41,9 @@ private:
     Button touch_button_;
     Button volume_up_button_;
     Button volume_down_button_;
+
+    esp_timer_handle_t alarm_timer_ = nullptr;
+    std::string alarm_label_ = "Bao thuc!";
 
     void InitializeDisplayI2c() {
         i2c_master_bus_config_t bus_config = {
@@ -51,7 +64,7 @@ private:
     void InitializeSsd1306Display() {
         esp_lcd_panel_io_i2c_config_t io_config = {
             .dev_addr = 0x3C,
-            .scl_speed_hz = 100 * 1000, // 100kHz để màn hình SH1106 1.3 inch hiển thị ổn định
+            .scl_speed_hz = 100 * 1000,
             .control_phase_bytes = 1,
             .dc_bit_offset = 6,
             .lcd_cmd_bits = 8,
@@ -116,9 +129,7 @@ private:
         volume_up_button_.OnClick([this]() {
             auto codec = GetAudioCodec();
             auto volume = codec->output_volume() + 10;
-            if (volume > 100) {
-                volume = 100;
-            }
+            if (volume > 100) volume = 100;
             codec->SetOutputVolume(volume);
             GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
         });
@@ -131,9 +142,7 @@ private:
         volume_down_button_.OnClick([this]() {
             auto codec = GetAudioCodec();
             auto volume = codec->output_volume() - 10;
-            if (volume < 0) {
-                volume = 0;
-            }
+            if (volume < 0) volume = 0;
             codec->SetOutputVolume(volume);
             GetDisplay()->ShowNotification(Lang::Strings::VOLUME + std::to_string(volume));
         });
@@ -144,8 +153,35 @@ private:
         });
     }
 
-    // Đăng ký 8 Relay vào giao thức MCP (Cho Relay kích mức CAO: Bật = 1, Tắt = 0)
+    static void RelayTimerCallback(void* arg) {
+        RelayTimerCtx* ctx = static_cast<RelayTimerCtx*>(arg);
+        static gpio_num_t relays[8] = {
+            RELAY_1_GPIO, RELAY_2_GPIO, RELAY_3_GPIO, RELAY_4_GPIO,
+            RELAY_5_GPIO, RELAY_6_GPIO, RELAY_7_GPIO, RELAY_8_GPIO
+        };
+        if (ctx->channel >= 1 && ctx->channel <= 8) {
+            gpio_set_level(relays[ctx->channel - 1], ctx->target_state ? 1 : 0);
+            ESP_LOGI(TAG, "Hen gio thuc thi: Thiet bi %d -> %s", ctx->channel, ctx->target_state ? "BAT" : "TAT");
+        }
+        esp_timer_delete(ctx->timer);
+        delete ctx;
+    }
+
+    static void AlarmTimerCallback(void* arg) {
+        CompactWifiBoard* self = static_cast<CompactWifiBoard*>(arg);
+        ESP_LOGI(TAG, "DEN GIO BAO THUC: %s", self->alarm_label_.c_str());
+        if (self->GetDisplay()) {
+            self->GetDisplay()->ShowNotification("BAO THUC: " + self->alarm_label_);
+        }
+        // Tự động đánh thức trợ lý AI để phát âm thanh thông báo báo thức
+        Application::GetInstance().ToggleChatState();
+    }
+
     void InitializeTools() {
+        // Cài đặt múi giờ Việt Nam (UTC+7)
+        setenv("TZ", "ICT-7", 1);
+        tzset();
+
         static gpio_num_t relays[8] = {
             RELAY_1_GPIO, RELAY_2_GPIO, RELAY_3_GPIO, RELAY_4_GPIO,
             RELAY_5_GPIO, RELAY_6_GPIO, RELAY_7_GPIO, RELAY_8_GPIO
@@ -153,14 +189,14 @@ private:
         for (int i = 0; i < 8; i++) {
             gpio_reset_pin(relays[i]);
             gpio_set_direction(relays[i], GPIO_MODE_OUTPUT);
-            gpio_set_level(relays[i], 0); // Mức 0 = TẮT mặc định lúc mới cấp nguồn
+            gpio_set_level(relays[i], 0);
         }
 
         auto& mcp_server = McpServer::GetInstance();
 
-        // Công cụ 1: Bật/Tắt từng thiết bị (từ 1 đến 8)
+        // 1. Bật/Tắt từng thiết bị ngay lập tức (1-8)
         mcp_server.AddTool("self.smart_home.control_relay",
-            "Bật hoặc tắt một thiết bị điện (Relay từ 1 đến 8)",
+            "Bật hoặc tắt một thiết bị điện ngay lập tức (Relay từ 1 đến 8)",
             PropertyList({
                 Property("channel", kPropertyTypeInteger, 1, 8),
                 Property("state", kPropertyTypeBoolean)
@@ -172,7 +208,7 @@ private:
                 return true;
             });
 
-        // Công cụ 2: Bật/Tắt toàn bộ 8 thiết bị cùng lúc
+        // 2. Bật/Tắt toàn bộ 8 thiết bị cùng lúc
         mcp_server.AddTool("self.smart_home.control_all",
             "Bật hoặc tắt toàn bộ 8 thiết bị điện cùng lúc",
             PropertyList({
@@ -184,6 +220,102 @@ private:
                     gpio_set_level(relays[i], state ? 1 : 0);
                 }
                 return true;
+            });
+
+        // 3. Hẹn giờ bật/tắt thiết bị sau N giây (AI tự tính số giây từ câu nói của người dùng)
+        mcp_server.AddTool("self.smart_home.schedule_relay",
+            "Hẹn giờ bật hoặc tắt một thiết bị điện (1 đến 8) sau một khoảng thời gian tính bằng giây (delay_seconds)",
+            PropertyList({
+                Property("channel", kPropertyTypeInteger, 1, 8),
+                Property("state", kPropertyTypeBoolean),
+                Property("delay_seconds", kPropertyTypeInteger, 1, 86400)
+            }),
+            [](const PropertyList& properties) -> ReturnValue {
+                int channel = properties["channel"].value<int>();
+                bool state = properties["state"].value<bool>();
+                int delay_sec = properties["delay_seconds"].value<int>();
+
+                RelayTimerCtx* ctx = new RelayTimerCtx{channel, state, nullptr};
+                esp_timer_create_args_t timer_args = {
+                    .callback = &CompactWifiBoard::RelayTimerCallback,
+                    .arg = ctx,
+                    .dispatch_method = ESP_TIMER_TASK,
+                    .name = "relay_sched"
+                };
+                if (esp_timer_create(&timer_args, &ctx->timer) == ESP_OK) {
+                    esp_timer_start_once(ctx->timer, (uint64_t)delay_sec * 1000000ULL);
+                    return std::string("Đã hẹn giờ thiết bị ") + std::to_string(channel) +
+                           (state ? " BẬT" : " TẮT") + " sau " + std::to_string(delay_sec) + " giây.";
+                }
+                delete ctx;
+                return std::string("Lỗi tạo hẹn giờ.");
+            });
+
+        // 4. Đặt báo thức theo giờ:phút (24h, múi giờ Việt Nam) hoặc sau N giây
+        mcp_server.AddTool("self.alarm.set_alarm",
+            "Đặt báo thức theo giờ và phút (định dạng 24h, ví dụ hour=6, minute=30) kèm lời nhắc",
+            PropertyList({
+                Property("hour", kPropertyTypeInteger, 0, 23),
+                Property("minute", kPropertyTypeInteger, 0, 59),
+                Property("label", kPropertyTypeString)
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                int target_hour = properties["hour"].value<int>();
+                int target_min = properties["minute"].value<int>();
+                alarm_label_ = properties["label"].value<std::string>();
+
+                time_t now;
+                struct tm timeinfo;
+                time(&now);
+                localtime_r(&now, &timeinfo);
+
+                // Tính số giây từ hiện tại đến giờ báo thức
+                int now_sec = timeinfo.tm_hour * 3600 + timeinfo.tm_min * 60 + timeinfo.tm_sec;
+                int target_sec = target_hour * 3600 + target_min * 60;
+                int diff_sec = target_sec - now_sec;
+                if (diff_sec <= 0) {
+                    diff_sec += 86400; // Nếu giờ đã qua trong ngày thì tự hẹn sang ngày mai
+                }
+
+                if (alarm_timer_ != nullptr) {
+                    esp_timer_stop(alarm_timer_);
+                    esp_timer_delete(alarm_timer_);
+                    alarm_timer_ = nullptr;
+                }
+
+                esp_timer_create_args_t alarm_args = {
+                    .callback = &CompactWifiBoard::AlarmTimerCallback,
+                    .arg = this,
+                    .dispatch_method = ESP_TIMER_TASK,
+                    .name = "daily_alarm"
+                };
+                if (esp_timer_create(&alarm_args, &alarm_timer_) == ESP_OK) {
+                    esp_timer_start_once(alarm_timer_, (uint64_t)diff_sec * 1000000ULL);
+                    if (GetDisplay()) {
+                        GetDisplay()->ShowNotification("Hen: " + std::to_string(target_hour) + ":" +
+                            (target_min < 10 ? "0" : "") + std::to_string(target_min));
+                    }
+                    return std::string("Đã đặt báo thức lúc ") + std::to_string(target_hour) + ":" +
+                           (target_min < 10 ? "0" : "") + std::to_string(target_min) + " (" + alarm_label_ + ").";
+                }
+                return std::string("Không thể đặt báo thức.");
+            });
+
+        // 5. Hủy báo thức đang đặt
+        mcp_server.AddTool("self.alarm.cancel_alarm",
+            "Hủy báo thức đang hẹn trên thiết bị",
+            PropertyList(),
+            [this](const PropertyList& properties) -> ReturnValue {
+                if (alarm_timer_ != nullptr) {
+                    esp_timer_stop(alarm_timer_);
+                    esp_timer_delete(alarm_timer_);
+                    alarm_timer_ = nullptr;
+                    if (GetDisplay()) {
+                        GetDisplay()->ShowNotification("Da huy bao thuc");
+                    }
+                    return std::string("Đã hủy báo thức.");
+                }
+                return std::string("Hiện không có báo thức nào đang bật.");
             });
     }
 
