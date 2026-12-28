@@ -6,7 +6,6 @@
 #define AUDIO_INPUT_SAMPLE_RATE  16000
 #define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
-// 如果使用 Duplex I2S 模式，请注释下面一行
 #define AUDIO_I2S_METHOD_SIMPLEX
 
 #ifdef AUDIO_I2S_METHOD_SIMPLEX
@@ -51,7 +50,7 @@
 #define DISPLAY_MIRROR_X true
 #define DISPLAY_MIRROR_Y true
 
-// 8 Relay điều khiển thiết bị Smart Home (4 kênh chính + 4 kênh mở rộng)
+// 8 Relay điều khiển thiết bị Smart Home (GPIO 8, 9, 10, 11, 12, 13, 14, 17)
 #define RELAY_1_GPIO GPIO_NUM_8
 #define RELAY_2_GPIO GPIO_NUM_9
 #define RELAY_3_GPIO GPIO_NUM_10
@@ -60,5 +59,3 @@
 #define RELAY_6_GPIO GPIO_NUM_13
 #define RELAY_7_GPIO GPIO_NUM_14
 #define RELAY_8_GPIO GPIO_NUM_17
-
-#endif // _BOARD_CONFIG_H_
