@@ -59,3 +59,5 @@
 #define RELAY_6_GPIO GPIO_NUM_13
 #define RELAY_7_GPIO GPIO_NUM_14
 #define RELAY_8_GPIO GPIO_NUM_17
+
+#endif // _BOARD_CONFIG_H_
