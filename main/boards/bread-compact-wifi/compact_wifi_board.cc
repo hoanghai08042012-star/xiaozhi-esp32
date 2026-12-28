@@ -173,12 +173,10 @@ private:
         if (self->GetDisplay()) {
             self->GetDisplay()->ShowNotification("BAO THUC: " + self->alarm_label_);
         }
-        // Tự động đánh thức trợ lý AI để phát âm thanh thông báo báo thức
         Application::GetInstance().ToggleChatState();
     }
 
     void InitializeTools() {
-        // Cài đặt múi giờ Việt Nam (UTC+7)
         setenv("TZ", "ICT-7", 1);
         tzset();
 
@@ -194,7 +192,7 @@ private:
 
         auto& mcp_server = McpServer::GetInstance();
 
-        // 1. Bật/Tắt từng thiết bị ngay lập tức (1-8)
+        // 1. Bật/Tắt từng thiết bị (1-8)
         mcp_server.AddTool("self.smart_home.control_relay",
             "Bật hoặc tắt một thiết bị điện ngay lập tức (Relay từ 1 đến 8)",
             PropertyList({
@@ -222,7 +220,7 @@ private:
                 return true;
             });
 
-        // 3. Hẹn giờ bật/tắt thiết bị sau N giây (AI tự tính số giây từ câu nói của người dùng)
+        // 3. Hẹn giờ bật/tắt thiết bị sau N giây
         mcp_server.AddTool("self.smart_home.schedule_relay",
             "Hẹn giờ bật hoặc tắt một thiết bị điện (1 đến 8) sau một khoảng thời gian tính bằng giây (delay_seconds)",
             PropertyList({
@@ -251,7 +249,7 @@ private:
                 return std::string("Lỗi tạo hẹn giờ.");
             });
 
-        // 4. Đặt báo thức theo giờ:phút (24h, múi giờ Việt Nam) hoặc sau N giây
+        // 4. Đặt báo thức
         mcp_server.AddTool("self.alarm.set_alarm",
             "Đặt báo thức theo giờ và phút (định dạng 24h, ví dụ hour=6, minute=30) kèm lời nhắc",
             PropertyList({
@@ -269,12 +267,11 @@ private:
                 time(&now);
                 localtime_r(&now, &timeinfo);
 
-                // Tính số giây từ hiện tại đến giờ báo thức
                 int now_sec = timeinfo.tm_hour * 3600 + timeinfo.tm_min * 60 + timeinfo.tm_sec;
                 int target_sec = target_hour * 3600 + target_min * 60;
                 int diff_sec = target_sec - now_sec;
                 if (diff_sec <= 0) {
-                    diff_sec += 86400; // Nếu giờ đã qua trong ngày thì tự hẹn sang ngày mai
+                    diff_sec += 86400;
                 }
 
                 if (alarm_timer_ != nullptr) {
@@ -301,7 +298,7 @@ private:
                 return std::string("Không thể đặt báo thức.");
             });
 
-        // 5. Hủy báo thức đang đặt
+        // 5. Hủy báo thức
         mcp_server.AddTool("self.alarm.cancel_alarm",
             "Hủy báo thức đang hẹn trên thiết bị",
             PropertyList(),
